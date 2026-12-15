@@ -6,5 +6,10 @@ local status, err = pcall(function()
 end)
 
 if not status then
-    ngx.log(ngx.ERR, "lua exception: ", err)
+    ngx.log(ngx.ERR, "lua rate limit exception: ", err)
+
+    local fail_mode = string.lower(os.getenv("RATE_LIMIT_FAIL_MODE") or "open")
+    if fail_mode == "closed" then
+        return ngx.exit(ngx.HTTP_SERVICE_UNAVAILABLE)
+    end
 end
