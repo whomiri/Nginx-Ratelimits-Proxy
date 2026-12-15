@@ -7,6 +7,37 @@
 ![Test Status](https://github.com/omarfawzi/Nginx-Ratelimits-Proxy/actions/workflows/ci.yml/badge.svg)
 [![codecov](https://codecov.io/github/omarfawzi/Nginx-Ratelimits-Proxy/graph/badge.svg?token=UAFTLUSL8R)](https://codecov.io/github/omarfawzi/Nginx-Ratelimiter-Proxy)
 
+
+## Enhancements & Modifications
+
+This fork extends the OpenResty + Lua rate-limiting proxy with safer IP handling, resilient caching, deterministic rule evaluation, and operational observability.
+
+### Summary of Changes
+
+* **IP Resolution & Header Security (`util.lua`)**
+  * Added `TRUSTED_PROXY_CIDRS` validation so `X-Forwarded-For` and `CF-Connecting-IP` headers are only trusted when coming from configured proxy CIDRs.
+  * Added HTTP `Basic` authorization header decoding (`ngx.decode_base64`) alongside existing user extraction.
+  * Sorted path rule regex patterns before evaluation for consistent matching behavior.
+  * Added `set_rate_limit_headers` to attach `X-RateLimit-Remaining` and `Retry-After` response headers when rate limits are triggered.
+* **Throttling & Cache Safety (`rate_limit.lua`, `main.lua`)**
+  * Wrapped `resty.ipmatcher` initialization in `pcall` with `nil` guards to avoid worker crashes on invalid IP/CIDR entries.
+  * Added TTL expiration (`DEFAULT_CACHE_TTL`) to local ignore-cache entries so rule updates take effect cleanly.
+  * Added `RATE_LIMIT_FAIL_MODE` (`open` or `closed`, defaulting to `open`) in `main.lua` to control behavior when an unexpected Lua error occurs.
+* **NGINX Configuration & Health Endpoint (`nginx.conf`)**
+  * Registered `TRUSTED_PROXY_CIDRS`, `RATE_LIMIT_FAIL_MODE`, and `RATE_LIMIT_RETRY_AFTER` environment variables.
+  * Added a `/healthz` endpoint returning `200 OK` (`{"status":"ok"}`) with `access_log off` for health probes.
+  * Configured `worker_connections 4096` in the `events` block.
+* **Memcached & Redis Rate-Limiting Backends (`memcached/main.lua`, `redis/main.lua`, `redis/*.lua`)**
+  * Added rule (`limit`, `window`) and cache host/port validation, plus `pcall` guards when loading throttle/algorithm modules.
+  * Improved `sliding_window.lua` with a per-key `:seq` counter to prevent member collisions under concurrent requests in the same timestamp and set `EXPIRE` to `window + 1`.
+  * Updated `token_bucket.lua` and `leaky_bucket.lua` to compute microsecond-precision timestamps from `TIME` and guard against negative elapsed time with `math.max(0, ...)`.
+  * Updated `fixed_window.lua` to set `EXPIRE` only when the counter is first initialized (`next_val == 1`) rather than resetting TTL on every request, and standardized `res == nil` error checks across Redis scripts[cite: 10, 14, 15, 17, 18, 19, 20, 21, 22, 23].
+
+### Environment Variables Added
+
+* `TRUSTED_PROXY_CIDRS` — Comma/space-separated list of trusted proxy IPs or CIDRs for `X-Forwarded-For` and `CF-Connecting-IP`[cite: 10, 15].
+* `RATE_LIMIT_FAIL_MODE` — Behavior on Lua `pcall` failure: `open` (default) or `closed` (`503`)[cite: 10, 17].
+* `RATE_LIMIT_RETRY_AFTER` — Value returned in the `Retry-After` header on `429` responses (default: `60`)[cite: 10, 14, 15].
 ---
 
 Intercepts incoming traffic and enforces rate limits **before requests reach your backend**.  
