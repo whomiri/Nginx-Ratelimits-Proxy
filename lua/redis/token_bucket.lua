@@ -2,7 +2,8 @@ local _M = {}
 
 local TOKEN_BUCKET_SCRIPT = [[
     local bucket_key = KEYS[1]
-    local current_time = tonumber(redis.call('TIME')[1])
+    local time_data = redis.call('TIME')
+    local current_time = tonumber(time_data[1]) + (tonumber(time_data[2]) / 1000000)
 
     local capacity = tonumber(ARGV[1])
     local refill_rate = tonumber(ARGV[2])
@@ -13,12 +14,11 @@ local TOKEN_BUCKET_SCRIPT = [[
     local last_refill = tonumber(data[1]) or current_time
     local tokens = tonumber(data[2]) or capacity
 
-    -- Calculate new token count based on elapsed time
-    local elapsed_time = current_time - last_refill
+    local elapsed_time = math.max(0, current_time - last_refill)
     local new_tokens = math.min(capacity, tokens + (elapsed_time * refill_rate))
 
     if new_tokens < request_tokens then
-        return 1  -- Rate limit exceeded
+        return 1
     end
 
     new_tokens = new_tokens - request_tokens
@@ -34,7 +34,7 @@ function _M.throttle(red, ngx, cache_key, rule)
     local refill_rate = rule.flowRate or (rule.limit / rule.window)
     local ttl = rule.window
 
-    local script_sha = require('redis.main').get_cached_script(red, ngx, 'token_bucket_sha', TOKEN_BUCKET_SCRIPT)
+    local script_sha = require("redis.main").get_cached_script(red, ngx, "token_bucket_sha", TOKEN_BUCKET_SCRIPT)
     local res, err
     if not script_sha then
         res, err = red:eval(TOKEN_BUCKET_SCRIPT, 1, cache_key, capacity, refill_rate, 1, ttl)
@@ -42,13 +42,13 @@ function _M.throttle(red, ngx, cache_key, rule)
         res, err = red:evalsha(script_sha, 1, cache_key, capacity, refill_rate, 1, ttl)
     end
 
-    if not res then
+    if res == nil then
         ngx.log(ngx.ERR, "Token Bucket Rate Limit script execution failed: ", err)
         return false
     end
 
     red:set_keepalive(10000, 100)
-    return res == 1
+    return tonumber(res) == 1
 end
 
 return _M
